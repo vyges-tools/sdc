@@ -500,6 +500,50 @@ fn waivers_written_then_read_waive_every_finding_and_only_those() {
     assert_eq!(rc, 2);
 }
 
+/// Rule: with --waivers and --json, `waiver_report` gives every waiver command its status, in the
+/// shape all waiver readers share (id, scope, status, results, source, command); the plain
+/// report is unchanged by it.
+#[test]
+fn the_json_check_carries_the_shared_waiver_report() {
+    let dir = scratch("waiver-report");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = format!("{dir}/o.sdc");
+    std::fs::write(
+        &f,
+        "create_clock -name clk -period 10 [get_ports clk]\n\
+         set_multicycle_path 2 -through [get_pins u1/Y]\n\
+         set_multicycle_path 4 -through [get_pins u1/Y]\n",
+    )
+    .unwrap();
+    let (_, out, _) = sdc(&["check", "--sdc", &f, "--json", "-qqq"]);
+    let before = json(&out);
+    assert!(before.get("waiver_report").is_none(), "no waivers, no report: {before}");
+    let id = before["findings"].as_array().unwrap().iter().find(|x| x["severity"] == "warning").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let w = format!("{dir}/w.tcl");
+    std::fs::write(
+        &w,
+        format!("waive_finding -id {id} -reason {{intended}}\nwaive_finding -id exception-shadowed:000000000000 -reason {{gone}}\nwaive_finding -reason {{x}}\n"),
+    )
+    .unwrap();
+    let (rc, out, err) = sdc(&["check", "--sdc", &f, "--waivers", &w, "--json", "-qqq"]);
+    assert_eq!(rc, 0, "{err}");
+    let v = json(&out);
+    let rows = v["waiver_report"].as_array().unwrap();
+    let got: Vec<(&str, &str, u64, u64)> = rows
+        .iter()
+        .map(|r| (r["status"].as_str().unwrap(), r["scope"].as_str().unwrap(), r["results"].as_u64().unwrap(), r["command"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(got, [("applied", "sdc", 1, 1), ("stale", "sdc", 0, 2), ("malformed", "sdc", 0, 3)], "{v}");
+    assert_eq!(rows[0]["id"], id.as_str());
+    assert_eq!(rows[0]["source"], w.as_str());
+    assert!(rows[2]["why"].as_str().unwrap().contains("-id"), "{v}");
+    let (_, plain, _) = sdc(&["check", "--sdc", &f, "--waivers", &w, "-qqq"]);
+    assert!(!plain.contains("waiver_report"), "{plain}");
+}
+
 /// `waivers export`: with a template for our own format the result reads back as the same
 /// waivers; with another form, an unmapped code is left out, listed, and exit is 1; the output
 /// file is never overwritten; a template typo is an input error.

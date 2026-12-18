@@ -149,6 +149,9 @@ waive_finding -id exception-shadowed:3f2a9c1d07be -code exception-shadowed \
 - A waiver that waives nothing is a warning of its own: `waiver-stale` (it matches no finding),
   `waiver-no-reason`, `waiver-expired` (`-expires` is a `YYYY-MM-DD` date, in UTC, and the waiver
   applies through that day), `waiver-duplicate` and `waiver-malformed`.
+- With `--json`, `waiver_report` lists every waiver command with its status: `applied` (with
+  the number of findings it waived), `stale`, `expired`, `no-reason`, `malformed` (with why) or
+  `duplicate`. It is the same per-waiver report every Vyges tool that reads waivers gives.
 - Another tool can `source` the file after defining `waive_finding`, or read it as data: it holds
   no other Tcl. Only `waive_finding` is read.
 

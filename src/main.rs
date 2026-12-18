@@ -31,6 +31,7 @@ use vyges_loom::sdc::{ReadOpts, Sdc, SdcDesign};
 use vyges_loom::sdc_lint::{Finding, LintReport, Severity};
 use vyges_loom::sdc_rtl_map::RtlNaming;
 use vyges_loom::sdc_waivers::{self, Waiver};
+use vyges_loom::waiver_rules;
 use vyges_loom::sdc_diff::{Change, DiffOpts, SdcDiff};
 use vyges_loom::sdc_write::WriteOpts;
 use vyges_loom::verbosity;
@@ -115,6 +116,9 @@ OPTIONS:
   --waivers FILE        `check`: a Tcl file of `waive_finding` commands; a finding it waives is
                         listed as waived and counts as neither error nor warning. A waiver that
                         matches nothing, has no -reason or is past -expires is a warning itself
+                        (a day of the calendar, YYYY-MM-DD). With --json, `waiver_report` gives
+                        each waiver's status: applied (with the findings it waived), stale,
+                        expired, no-reason, malformed (with why) or duplicate
   --write-waivers FILE  `check`: write a `waive_finding` template for every error and warning
                         still active, each with an empty -reason to fill in (never overwrites)
   -o, --out FILE        `write`: the SDC to write; `waivers export`: the waivers to write, never
@@ -636,15 +640,18 @@ fn cmd_check(args: &[String]) -> i32 {
 fn report_check(args: &[String], all: &LintReport, sdc_path: &str) -> i32 {
     let want_json = args.iter().any(|a| a == "--json");
     let today = sdc_waivers::utc_today();
-    let (active, waived) = match opt(args, "--waivers") {
+    let (active, waived, report) = match opt(args, "--waivers") {
         Some(p) => match std::fs::read_to_string(p) {
             Ok(t) => {
-                let a = sdc_waivers::apply(all, &sdc_waivers::parse(&t), &today);
-                (a.active, a.waived)
+                let mut a = sdc_waivers::apply(all, &sdc_waivers::parse(&t), &today);
+                for row in &mut a.report {
+                    row.source = p.to_string();
+                }
+                (a.active, a.waived, Some(a.report))
             }
             Err(e) => return fail(want_json, "check", sdc_path, &format!("--waivers {p}: {e}")),
         },
-        None => (LintReport { findings: all.findings.clone() }, Vec::new()),
+        None => (LintReport { findings: all.findings.clone() }, Vec::new(), None),
     };
     let r = &active;
     if let Some(p) = opt(args, "--write-waivers") {
@@ -680,7 +687,15 @@ fn report_check(args: &[String], all: &LintReport, sdc_path: &str) -> i32 {
         sdc_path,
     );
     if want_json {
-        println!("{:#}", check_json(r, &waived, sdc_path));
+        let mut v = check_json(r, &waived, sdc_path);
+        // with --waivers: per waiver command its status, in the shape every Vyges tool reports
+        // waivers in (vyges_loom::waiver_rules::Row)
+        if let Some(rows) = &report {
+            let rows: Value = serde_json::from_str(&waiver_rules::report_json(rows))
+                .expect("the waiver report is JSON loom writes itself");
+            v["waiver_report"] = rows;
+        }
+        println!("{v:#}");
     } else {
         print!("{}", render_check(r, &waived));
     }
